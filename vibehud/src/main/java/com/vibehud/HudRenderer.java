@@ -42,6 +42,8 @@ public class HudRenderer {
     private static final float[] SLOT_ANG = {-32f, 34f, -58f, 58f, 0f};
     private static final float[] SLOT_H = {0.5f, 0.95f, 1.25f, 0.15f, 0.75f};
     private static final float[] SLOT_R = {3.0f, 3.2f, 3.6f, 3.4f, 3.8f};
+    private static final float[] SLOT_TILT = {-9f, 8f, -13f, 11f, 4f}; // degrees, lines are slightly rotated like the reference
+    private static final float YSPACE = 2.2f; // extra spacing between yellow letters
 
     // theme: 0 generic, 1 heart, 2 fire, 3 snow, 4 rain, 5 star, 6 note, 7 dark
     private static final Map<String, Integer> THEMES = new HashMap<>();
@@ -67,8 +69,10 @@ public class HudRenderer {
     }
 
     private static final class Spot {
-        Vec3d pos;
-        float phase;
+        Vec3d rel;        // offset from the player's eye (unsung lines follow the player)
+        Vec3d frozen;     // world position once the line has been sung (it stays where it was)
+        Vec3d last;       // last computed world position
+        float phase, tilt, orbit0;
     }
 
     private final Config cfg;
@@ -87,6 +91,7 @@ public class HudRenderer {
     private final Map<Integer, Float> vis = new HashMap<>();
     private final Map<Integer, Float> radii = new HashMap<>();
     private float pulse = 0f;
+    private float orbitAcc = 0f;   // slow orbit angle for unsung lines (third person only)
     private long onsetNs = 0, lastFrameNs = 0;
     private int lastKey = -999, lastLine = -999;
     private boolean wantBurst = false, wantRing = false;
@@ -417,10 +422,26 @@ public class HudRenderer {
         int slot = Math.floorMod(idx, SLOT_ANG.length);
         double a = v.lookAngle + Math.toRadians(SLOT_ANG[slot] + (rnd.nextFloat() - 0.5f) * 14f);
         double r = SLOT_R[slot] + (rnd.nextFloat() - 0.5f) * 0.4f;
-        s.pos = v.eye.add(Math.cos(a) * r, SLOT_H[slot] - 0.35 + (rnd.nextFloat() - 0.5f) * 0.3f, Math.sin(a) * r);
+        s.rel = new Vec3d(Math.cos(a) * r, SLOT_H[slot] - 0.35 + (rnd.nextFloat() - 0.5f) * 0.3f, Math.sin(a) * r);
+        s.tilt = (float) Math.toRadians(SLOT_TILT[slot] + (rnd.nextFloat() - 0.5f) * 6f);
         s.phase = rnd.nextFloat() * 6.28f;
+        s.orbit0 = orbitAcc;
         spots.put(idx, s);
         return s;
+    }
+
+    /** World position of a line: unsung lines follow (and in third person slowly orbit) the player; sung lines stay put. */
+    private Vec3d spotPos(Spot s, boolean sung, View v) {
+        if (s.frozen != null) return s.frozen;
+        if (sung && s.last != null) {
+            s.frozen = s.last;
+            return s.frozen;
+        }
+        double ang = orbitAcc - s.orbit0;
+        double cs = Math.cos(ang), sn = Math.sin(ang);
+        Vec3d w = v.eye.add(s.rel.x * cs - s.rel.z * sn, s.rel.y, s.rel.x * sn + s.rel.z * cs);
+        s.last = w;
+        return w;
     }
 
     private void drawScatterLyrics(DrawContext c, long pos, int W, int H, RenderTickCounter tick, float dt) {
@@ -436,6 +457,7 @@ public class HudRenderer {
 
         spots.keySet().removeIf(k -> k < cur - 5 || k > cur + 3);
         double t = System.nanoTime() / 1e9;
+        if (!mc.options.getPerspective().isFirstPerson()) orbitAcc += dt * 0.16f; // third person: unsung lines circle you
         int ac = acc();
         soft = false;
 
@@ -453,7 +475,7 @@ public class HudRenderer {
             if (strength < 0.03f) continue;
 
             Spot s = spotFor(idx, v);
-            Vec3d P = s.pos.add(0, Math.sin(t * 1.1 + s.phase) * 0.05, 0);
+            Vec3d P = spotPos(s, idx < cur, v).add(0, Math.sin(t * 1.1 + s.phase) * 0.05, 0);
             float[] sc = v.project(P);
             if (sc == null) continue;
             if (sc[0] < -W * 0.3f || sc[0] > W * 1.3f) continue;
@@ -474,6 +496,7 @@ public class HudRenderer {
 
             c.getMatrices().pushMatrix();
             c.getMatrices().translate(sc[0], sc[1]);
+            c.getMatrices().rotate(s.tilt + (float) Math.sin(t * 0.7 + s.phase) * 0.03f);
             c.getMatrices().scale(size, size);
             if (isCur) {
                 long nextStart = idx + 1 < L.size() ? L.get(idx + 1).startMs() : 0;
@@ -765,8 +788,10 @@ public class HudRenderer {
             String ws = w + " ";
             long age = p - wp.starts[k];
             boolean fresh = fx && age >= 0 && age < 700;
+            float adv;
             if (fresh || rb) {
                 float x = cx;
+                float sp = fresh ? YSPACE * Math.max(0f, 1f - age / 700f) : 0f;
                 for (int ci = 0; ci < w.length(); ci++) {
                     String ch = String.valueOf(w.charAt(ci));
                     int col = rb ? rainbow(gi, t) : lerpRgb(LETTER_YELLOW, 0xFFFFFF, Math.min(1f, Math.max(0f, age / 500f)));
@@ -777,14 +802,16 @@ public class HudRenderer {
                         pop = 1f + 0.6f * Math.max(0f, 1f - age / 220f);
                     }
                     drawGlyph(c, ch, x, dy, pop, col, alpha);
-                    x += tr.getWidth(ch);
+                    x += tr.getWidth(ch) + sp;
                     gi++;
                 }
+                adv = (x - cx) + tr.getWidth(" ");
             } else {
                 outlined(c, ws, Math.round(cx), 0, 0xFFFFFF, alpha);
                 gi += w.length();
+                adv = tr.getWidth(ws);
             }
-            cx += tr.getWidth(ws);
+            cx += adv;
         }
 
         float tip = -1;
@@ -797,7 +824,7 @@ public class HudRenderer {
                 Text glyph = Text.literal(String.valueOf(cur.charAt(ci))).formatted(Formatting.BOLD);
                 int gw = tr.getWidth(glyph);
                 float newest = lettersTyped - ci;
-                float pop = fx ? 1f + 0.8f * Math.max(0f, 1f - newest / 2f) + 0.12f * pulse : 1f;
+                float pop = (fx ? 1f + 0.8f * Math.max(0f, 1f - newest / 2f) + 0.12f * pulse : 1f) * 1.15f;
                 float dy = fx ? (float) Math.sin(t * 10 + ci * 0.8) * 1.2f : 0f;
                 int col = rb ? rainbow(gi + ci, t) : LETTER_YELLOW;
                 c.getMatrices().pushMatrix();
@@ -806,7 +833,7 @@ public class HudRenderer {
                 c.getMatrices().translate(-gw / 2f, -4.5f);
                 outlined(c, glyph, 0, 0, col, alpha);
                 c.getMatrices().popMatrix();
-                cx += gw;
+                cx += gw + YSPACE;
             }
             tip = cx;
             rest.append(cur.substring(shown)).append(' ');
