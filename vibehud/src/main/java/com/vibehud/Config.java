@@ -13,8 +13,9 @@ public class Config {
     public boolean lyrics = true;
     public boolean orbit = true; // lyrics hang in the world around you (first + third person)
     public boolean rainbow = false; // rainbow-coloured lyric letters
-    public boolean fx = true;    // particles, glow, pulse
-    public String layout = "orbit"; // orbit | scatter (world), flat via /vibe layout
+    public boolean fx = false;   // extra effects (only used when style = fancy)
+    public String style = "simple"; // simple (plain text like the reference) | fancy (outline, particles, glow)
+    public String layout = "auto"; // auto (ring in 3rd person, simple lines in 1st) | scatter | orbit | flat
     public int layoutVersion = 0;
     public String coverMode = "mosaic"; // mosaic (always works) | texture (sharper)
     public String cardStyle = "big";  // big | mini
@@ -33,9 +34,12 @@ public class Config {
             if (Files.exists(file())) {
                 Config c = GSON.fromJson(Files.readString(file()), Config.class);
                 if (c != null) {
-                    if (c.layoutVersion < 2) {
-                        c.layout = "orbit";
-                        c.layoutVersion = 2;
+                    if (c.layoutVersion < 4) {   // simple look; ring only in third person
+                        c.layout = "auto";
+                        c.orbit = true;
+                        c.style = "simple";
+                        c.fx = false;
+                        c.layoutVersion = 4;
                         c.save();
                     }
                     return c;
@@ -44,7 +48,7 @@ public class Config {
         } catch (Exception ignored) {
         }
         Config c = new Config();
-        c.layoutVersion = 2;
+        c.layoutVersion = 4;
         c.save();
         return c;
     }

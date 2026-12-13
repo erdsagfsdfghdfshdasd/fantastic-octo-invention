@@ -127,7 +127,7 @@ public class VibeHudClient implements ClientModInitializer {
                             s.sendFeedback(Text.literal("/vibe now - show what it currently detects"));
                             s.sendFeedback(Text.literal("/vibe move - drag the HUD parts, /vibe resetpos"));
                             s.sendFeedback(Text.literal("/vibe card | pill | lyrics | fx | rainbow - toggle parts"));
-                            s.sendFeedback(Text.literal("/vibe layout orbit|scatter|flat, /vibe cardstyle big|mini"));
+                            s.sendFeedback(Text.literal("/vibe layout auto|scatter|orbit|flat, /vibe style simple|fancy, /vibe cardstyle big|mini"));
                             s.sendFeedback(Text.literal("/vibe offset <ms> - shift lyric timing"));
                             s.sendFeedback(Text.literal("Click the card buttons while chat/inventory is open, or use keys: \\ ] ["));
                             return 1;
@@ -173,13 +173,13 @@ public class VibeHudClient implements ClientModInitializer {
                         .then(literal("layout").then(argument("name", StringArgumentType.word()).executes(ctx -> {
                             String n = StringArgumentType.getString(ctx, "name").toLowerCase();
                             if (n.equals("ring")) n = "orbit";
-                            if (n.equals("scatter") || n.equals("orbit") || n.equals("flat")) {
+                            if (n.equals("auto") || n.equals("scatter") || n.equals("orbit") || n.equals("flat")) {
                                 cfg.orbit = !n.equals("flat");
                                 if (!n.equals("flat")) cfg.layout = n;
                                 cfg.save();
                                 ctx.getSource().sendFeedback(Text.literal("Lyrics layout: " + n));
                             } else {
-                                ctx.getSource().sendFeedback(Text.literal("Use: /vibe layout orbit | scatter | flat").formatted(Formatting.RED));
+                                ctx.getSource().sendFeedback(Text.literal("Use: /vibe layout auto | scatter | orbit | flat").formatted(Formatting.RED));
                             }
                             return 1;
                         })))
@@ -193,6 +193,18 @@ public class VibeHudClient implements ClientModInitializer {
                                 ctx.getSource().sendFeedback(Text.literal("Card style: " + n + (n.equals("mini") ? " (bottom-right)" : " (top-right)")));
                             } else {
                                 ctx.getSource().sendFeedback(Text.literal("Use: /vibe cardstyle big | mini").formatted(Formatting.RED));
+                            }
+                            return 1;
+                        })))
+                        .then(literal("style").then(argument("name", StringArgumentType.word()).executes(ctx -> {
+                            String n = StringArgumentType.getString(ctx, "name").toLowerCase();
+                            if (n.equals("simple") || n.equals("fancy")) {
+                                cfg.style = n;
+                                cfg.fx = n.equals("fancy");
+                                cfg.save();
+                                ctx.getSource().sendFeedback(Text.literal("Style: " + n));
+                            } else {
+                                ctx.getSource().sendFeedback(Text.literal("Use: /vibe style simple | fancy").formatted(Formatting.RED));
                             }
                             return 1;
                         })))

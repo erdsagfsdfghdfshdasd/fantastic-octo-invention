@@ -115,6 +115,24 @@ public class HudRenderer {
         return 0xFFFFFF;
     }
 
+    private boolean fancy() {
+        return "fancy".equalsIgnoreCase(cfg.style);
+    }
+
+    /** Particles, glow, pulses and animated letters only exist in the fancy style. */
+    private boolean fxOn() {
+        return cfg.fx && fancy();
+    }
+
+    /** Simple style spreads the letters out a little, like the reference. */
+    private float track() {
+        return fancy() ? 0f : 1.1f;
+    }
+
+    private float tw(String s) {
+        return MinecraftClient.getInstance().textRenderer.getWidth(s) + track() * s.length();
+    }
+
     private boolean mini() {
         return "mini".equalsIgnoreCase(cfg.cardStyle);
     }
@@ -139,18 +157,22 @@ public class HudRenderer {
         updateFx(pos, nowNs);
 
         tipValid = false;
-        soft = false;
+        soft = !fancy();
         if (cfg.lyrics || editing) {
             boolean world = cfg.orbit && mc.player != null && mc.world != null && !editing;
-            if (world && "scatter".equalsIgnoreCase(cfg.layout)) drawScatterLyrics(c, pos, W, H, tick, dt);
-            else if (world) drawRingLyrics(c, pos, W, H, tick, dt);
+            // auto: ring of 3 lines in third person only, simple scattered lines in first person
+            boolean third = mc.player != null && !mc.options.getPerspective().isFirstPerson();
+            String lay = cfg.layout == null ? "auto" : cfg.layout.toLowerCase();
+            boolean ring = lay.equals("orbit") || (lay.equals("auto") && third);
+            if (world && ring) drawRingLyrics(c, pos, W, H, tick, dt);
+            else if (world) drawScatterLyrics(c, pos, W, H, tick, dt);
             else drawLyrics(c, pos, W, H);
         }
         soft = false;
         if (cfg.pill || editing) drawPill(c, t, pos, W);
         if (cfg.card || editing) drawCard(c, t, pos, W, H);
 
-        if (cfg.fx) {
+        if (fxOn()) {
             if (wantBurst && tipValid) spawnBurst(tipX, tipY, burstWord);
             if (wantRing && tipValid) spawnLineFx(lineX, lineY);
             wantBurst = false;
@@ -180,7 +202,7 @@ public class HudRenderer {
             }
         }
         pulse = (float) Math.exp(-((nowNs - onsetNs) / 1e9) / 0.20);
-        if (!api.isPlaying()) pulse = 0f;
+        if (!api.isPlaying() || !fancy()) pulse = 0f;
     }
 
     // ================================================================ hit boxes {x, y, w, h}
@@ -234,7 +256,7 @@ public class HudRenderer {
         int x = b[0], y = b[1], w = b[2], h = b[3];
 
         rrect(c, x, y, w, h, 4, 0xE61C1C1C);
-        int bump = cfg.fx ? Math.round(pulse * 2f) : 0;
+        int bump = fxOn() ? Math.round(pulse * 2f) : 0;
         drawArt(c, x + 5 - bump, y + 5 - bump, 28 + bump * 2);
 
         int tx = x + 38, tw = w - 38 - 56;
@@ -269,7 +291,7 @@ public class HudRenderer {
         int x = b[0], y = b[1], w = b[2], h = b[3];
 
         rrect(c, x, y, w, h, 4, 0xE61C1C1C);
-        int bump = cfg.fx ? Math.round(pulse * 2f) : 0;
+        int bump = fxOn() ? Math.round(pulse * 2f) : 0;
         drawArt(c, x + 8 - bump, y + 8 - bump, 42 + bump * 2);
 
         int tx = x + 56, tw = w - 56 - 8;
@@ -309,7 +331,7 @@ public class HudRenderer {
 
         rrect(c, x - 1, y - 1, w + 2, h + 2, 4, 0x33FFFFFF);
         rrect(c, x, y, w, h, 4, 0xE6161410);
-        int bump = cfg.fx ? Math.round(pulse * 2f) : 0;
+        int bump = fxOn() ? Math.round(pulse * 2f) : 0;
         drawArt(c, x + 6 - bump, y + 6 - bump, 24 + bump * 2);
 
         int tx = x + 36, maxX = x + w - 8;
@@ -453,7 +475,7 @@ public class HudRenderer {
     private void drawScatterLyrics(DrawContext c, long pos, int W, int H, RenderTickCounter tick, float dt) {
         MinecraftClient mc = MinecraftClient.getInstance();
         View v = makeView(mc, tick, W, H);
-        if (cfg.fx && api.isPlaying()) drawSpecks(c, v, dt);
+        if (fxOn() && api.isPlaying()) drawSpecks(c, v, dt);
 
         List<LyricsService.Line> L = lyrics.lines();
         if (L.isEmpty()) return;
@@ -463,9 +485,8 @@ public class HudRenderer {
 
         spots.keySet().removeIf(k -> k < cur - 5 || k > cur + 3);
         double t = System.nanoTime() / 1e9;
-        if (!mc.options.getPerspective().isFirstPerson()) orbitAcc += dt * 0.16f; // third person: unsung lines circle you
+        if (fancy() && !mc.options.getPerspective().isFirstPerson()) orbitAcc += dt * 0.16f; // third person: unsung lines circle you
         int ac = acc();
-        soft = false;
 
         for (int idx = Math.max(0, cur - 3); idx <= Math.min(L.size() - 1, cur + 1); idx++) {
             String text = L.get(idx).text();
@@ -507,7 +528,7 @@ public class HudRenderer {
             if (isCur) {
                 long nextStart = idx + 1 < L.size() ? L.get(idx + 1).startMs() : 0;
                 WordPos wp = wordPos(L.get(idx), p, nextStart);
-                float[] tip = drawWrapped(c, wp, p, alpha, ac, cfg.fx);
+                float[] tip = drawWrapped(c, wp, p, alpha, ac, fxOn());
                 tipX = sc[0] + tip[0] * size;
                 tipY = sc[1] + tip[1] * size;
                 lineX = sc[0];
@@ -639,7 +660,7 @@ public class HudRenderer {
             if (isCur) {
                 long nextStart = idx + 1 < L.size() ? L.get(idx + 1).startMs() : 0;
                 WordPos wp = wordPos(L.get(idx), p, nextStart);
-                float[] tip = drawWrapped(c, wp, p, alpha, ac, cfg.fx);
+                float[] tip = drawWrapped(c, wp, p, alpha, ac, fxOn());
                 tipX = sc[0] + tip[0] * size * squash;
                 tipY = sc[1] + tip[1] * size;
                 lineX = sc[0];
@@ -728,7 +749,7 @@ public class HudRenderer {
 
     private float rangeWidth(String[] w, int from, int to) {
         TextRenderer tr = MinecraftClient.getInstance().textRenderer;
-        return tr.getWidth(String.join(" ", Arrays.copyOfRange(w, from, to)));
+        return tw(String.join(" ", Arrays.copyOfRange(w, from, to)));
     }
 
     /** Current line, wrapped to at most two centred rows, drawn around the matrix origin. Returns {tipX, tipY}. */
@@ -771,13 +792,13 @@ public class HudRenderer {
         int lines = b < n ? 2 : 1;
         float top = -(lines * 10 - 1) / 2f;
         c.getMatrices().pushMatrix();
-        c.getMatrices().translate(-tr.getWidth(l1) / 2f, top);
+        c.getMatrices().translate(-tw(l1) / 2f, top);
         outlined(c, l1, 0, 0, 0xFFFFFF, alpha);
         c.getMatrices().popMatrix();
         if (b < n) {
             String l2 = String.join(" ", Arrays.copyOfRange(w, b, n));
             c.getMatrices().pushMatrix();
-            c.getMatrices().translate(-tr.getWidth(l2) / 2f, top + 10);
+            c.getMatrices().translate(-tw(l2) / 2f, top + 10);
             outlined(c, l2, 0, 0, 0xFFFFFF, alpha);
             c.getMatrices().popMatrix();
         }
@@ -792,7 +813,7 @@ public class HudRenderer {
     private float drawWordsFx(DrawContext c, WordPos wp, long p, int alpha, int ac, int from, int to) {
         TextRenderer tr = MinecraftClient.getInstance().textRenderer;
         double t = System.nanoTime() / 1e9;
-        boolean fx = cfg.fx, rb = cfg.rainbow;
+        boolean fx = fxOn(), rb = cfg.rainbow;
         float cx = 0;
         int gi = 0; // running letter index so the rainbow flows across the whole line
 
@@ -816,14 +837,14 @@ public class HudRenderer {
                         pop = 1f + 0.6f * Math.max(0f, 1f - age / 220f);
                     }
                     drawGlyph(c, ch, x, dy, pop, col, alpha);
-                    x += tr.getWidth(ch) + sp;
+                    x += tr.getWidth(ch) + sp + track();
                     gi++;
                 }
-                adv = (x - cx) + tr.getWidth(" ");
+                adv = (x - cx) + tw(" ");
             } else {
                 outlined(c, ws, Math.round(cx), 0, 0xFFFFFF, alpha);
                 gi += w.length();
-                adv = tr.getWidth(ws);
+                adv = tw(ws);
             }
             cx += adv;
         }
@@ -1049,7 +1070,7 @@ public class HudRenderer {
         return (r << 16) | (g << 8) | bl;
     }
 
-    private void outlined(DrawContext c, String s, int x, int y, int rgb, int alpha) {
+    private void rawText(DrawContext c, String s, int x, int y, int rgb, int alpha) {
         TextRenderer tr = MinecraftClient.getInstance().textRenderer;
         int a = Math.max(8, Math.min(255, alpha));
         if (soft) {
@@ -1062,6 +1083,21 @@ public class HudRenderer {
         c.drawText(tr, s, x, y + 1, dark, false);
         c.drawText(tr, s, x, y - 1, dark, false);
         c.drawText(tr, s, x, y, (a << 24) | (rgb & 0xFFFFFF), false);
+    }
+
+    private void outlined(DrawContext c, String s, int x, int y, int rgb, int alpha) {
+        float tk = track();
+        if (tk <= 0f || s.length() <= 1) {
+            rawText(c, s, x, y, rgb, alpha);
+            return;
+        }
+        TextRenderer tr = MinecraftClient.getInstance().textRenderer;
+        float xx = x;
+        for (int i = 0; i < s.length(); i++) {
+            String ch = String.valueOf(s.charAt(i));
+            if (!ch.equals(" ")) rawText(c, ch, Math.round(xx), y, rgb, alpha);
+            xx += tr.getWidth(ch) + tk;
+        }
     }
 
     private void outlined(DrawContext c, Text s, int x, int y, int rgb, int alpha) {
