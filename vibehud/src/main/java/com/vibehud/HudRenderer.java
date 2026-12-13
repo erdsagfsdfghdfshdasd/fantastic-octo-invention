@@ -142,8 +142,8 @@ public class HudRenderer {
         soft = false;
         if (cfg.lyrics || editing) {
             boolean world = cfg.orbit && mc.player != null && mc.world != null && !editing;
-            if (world && "ring".equalsIgnoreCase(cfg.layout)) drawRingLyrics(c, pos, W, H, tick, dt);
-            else if (world) drawScatterLyrics(c, pos, W, H, tick, dt);
+            if (world && "scatter".equalsIgnoreCase(cfg.layout)) drawScatterLyrics(c, pos, W, H, tick, dt);
+            else if (world) drawRingLyrics(c, pos, W, H, tick, dt);
             else drawLyrics(c, pos, W, H);
         }
         soft = false;
@@ -360,7 +360,7 @@ public class HudRenderer {
 
     private static final class View {
         Vec3d cam, eye, center;
-        double fx, fy, fz, rx, rz, ux, uy, uz, focal, lookAngle;
+        double fx, fy, fz, rx, rz, ux, uy, uz, focal, lookAngle, pitch;
         int W, H;
 
         /** Returns {screenX, screenY, depth} or null when behind the camera. */
@@ -395,11 +395,17 @@ public class HudRenderer {
         v.cam = third ? v.eye.subtract(v.fx * 4, v.fy * 4, v.fz * 4) : v.eye;
         v.center = v.eye.add(0, -0.35, 0);
         v.lookAngle = Math.atan2(cy, -sy);
+        v.pitch = pitch;
         double tanHalf = Math.tan(Math.toRadians(mc.options.getFov().getValue()) / 2.0);
         v.focal = (H / 2.0) / tanHalf;
         v.W = W;
         v.H = H;
         return v;
+    }
+
+    /** Text only tilts (downwards) while you look up; looking level or down keeps it straight. */
+    private float rollFor(View v) {
+        return (float) Math.toRadians(12) * (float) Math.max(0.0, Math.min(1.0, -v.pitch / 50.0));
     }
 
     private boolean isBlocked(MinecraftClient mc, Vec3d from, Vec3d to) {
@@ -496,7 +502,7 @@ public class HudRenderer {
 
             c.getMatrices().pushMatrix();
             c.getMatrices().translate(sc[0], sc[1]);
-            c.getMatrices().rotate(s.tilt + (float) Math.sin(t * 0.7 + s.phase) * 0.03f);
+            c.getMatrices().rotate(rollFor(v));
             c.getMatrices().scale(size, size);
             if (isCur) {
                 long nextStart = idx + 1 < L.size() ? L.get(idx + 1).startMs() : 0;
@@ -542,6 +548,11 @@ public class HudRenderer {
 
     // ================================================================ ring layout (carousel around you)
 
+    /**
+     * Third person: three lines sit on a ring around you (120 degrees apart) and the ring turns as the song goes on;
+     * a line fades out once it has swung round behind you and the next line takes its place.
+     * First person: just one line, hanging ahead of you.
+     */
     private void drawRingLyrics(DrawContext c, long pos, int W, int H, RenderTickCounter tick, float dt) {
         MinecraftClient mc = MinecraftClient.getInstance();
         List<LyricsService.Line> L = lyrics.lines();
@@ -551,38 +562,42 @@ public class HudRenderer {
         if (cur < 0) return;
 
         View v = makeView(mc, tick, W, H);
+        boolean third = !mc.options.getPerspective().isFirstPerson();
         Vec3d center = v.center;
 
-        // the ring slowly swings round to wherever you are looking, so lyrics stay findable
+        // the ring follows the way you face, with a little lag
         if (!faceInit) {
             faceAngle = v.lookAngle;
             faceInit = true;
         }
         double diff = Math.atan2(Math.sin(v.lookAngle - faceAngle), Math.cos(v.lookAngle - faceAngle));
-        faceAngle += diff * Math.min(1.0, dt * 1.6);
+        faceAngle += diff * Math.min(1.0, dt * (third ? 1.2 : 2.5));
 
         if (Math.abs(cur - dispIdx) > 4) dispIdx = cur;
-        dispIdx += (cur - dispIdx) * Math.min(1f, dt * 5f);
+        dispIdx += (cur - dispIdx) * Math.min(1f, dt * 4f);
 
-        TextRenderer tr = mc.textRenderer;
         double t = System.nanoTime() / 1e9;
+        float roll = rollFor(v);
         int ac = acc();
+        int span = third ? 2 : 1;
 
-        for (int k = -1; k <= 2; k++) {
-            int idx = cur + k;
+        for (int idx = cur - span; idx <= cur + span; idx++) {
             if (idx < 0 || idx >= L.size()) continue;
             String text = L.get(idx).text();
             if (text.isBlank()) continue;
-            boolean isCur = k == 0;
+            float rel = idx - dispIdx;
+            float edge = third ? 1.5f : 0.7f;
+            float fadeW = Math.max(0f, Math.min(1f, (edge - Math.abs(rel)) * (third ? 2f : 2.5f)));
+            if (fadeW < 0.03f) continue;
+            boolean isCur = idx == cur;
 
-            double a = faceAngle + Math.toRadians((idx - dispIdx) * STEP) + Math.sin(t * 0.6 + idx) * 0.05;
-            double bob = Math.sin(t * 1.3 + idx * 0.9) * 0.06 + (isCur ? pulse * 0.05 : 0);
-            double yOff = 0.2 - 0.22 * Math.abs(idx - dispIdx) + bob;
+            double a = faceAngle + (third ? Math.toRadians(rel * 120.0) : rel * 0.4) + Math.sin(t * 0.6 + idx) * 0.04;
+            double yOff = (isCur ? 0.35 : 0.1) + Math.sin(t * 1.3 + idx * 0.9) * 0.05 + (isCur ? pulse * 0.05 : 0);
 
             // keep the ring inside the open space around you
-            double wantR = 3.4;
+            double wantR = 3.2;
             try {
-                Vec3d far = center.add(Math.cos(a) * 3.4, yOff, Math.sin(a) * 3.4);
+                Vec3d far = center.add(Math.cos(a) * 3.2, yOff, Math.sin(a) * 3.2);
                 HitResult wr = mc.world.raycast(new RaycastContext(center, far,
                         RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, mc.player));
                 if (wr.getType() != HitResult.Type.MISS) {
@@ -604,35 +619,34 @@ public class HudRenderer {
             double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
             double nx = -Math.cos(a), nz = -Math.sin(a);
             double facing = Math.abs((nx * dx + nz * dz) / dist);
-            float baseH = isCur ? 0.30f + 0.05f * pulse : 0.22f;
-            float size = (float) Math.max(0.3, Math.min(5.0, baseH * v.focal / sc[2] / 9.0));
-            float squash = (float) Math.max(0.4, facing);
+            float hb = Math.max(0.26f, Math.min(0.42f, 0.58f - 0.012f * text.length()));
+            if (isCur) hb *= 1.1f + 0.08f * pulse;
+            float size = (float) Math.max(0.6, Math.min(4.5, hb * v.focal / sc[2] / 9.0));
+            float squash = (float) Math.max(0.45, facing);
 
             float vv = vis.getOrDefault(idx, 1f);
             vv += ((isBlocked(mc, v.cam, P) ? 0.4f : 1f) - vv) * Math.min(1f, dt * 8f);
             vis.put(idx, vv);
             if (vis.size() > 24) vis.clear();
 
-            double fade = isCur ? 1.0 : 0.55;
-            int alpha = (int) (255 * fade * vv * Math.min(1.0, 0.25 + facing * 1.2));
+            int alpha = (int) (255 * fadeW * (isCur ? 1.0 : 0.65) * vv * Math.min(1.0, 0.3 + facing * 1.2));
             if (alpha < 12) continue;
 
-            float total = tr.getWidth(text);
             c.getMatrices().pushMatrix();
             c.getMatrices().translate(sc[0], sc[1]);
+            c.getMatrices().rotate(roll);
             c.getMatrices().scale(size * squash, size);
-            c.getMatrices().translate(-total / 2f, -4.5f);
             if (isCur) {
                 long nextStart = idx + 1 < L.size() ? L.get(idx + 1).startMs() : 0;
                 WordPos wp = wordPos(L.get(idx), p, nextStart);
-                float tip = drawWordsFx(c, wp, p, alpha, ac, 0, wp.words.length);
-                tipX = sc[0] + (-total / 2f + tip) * size * squash;
-                tipY = sc[1];
+                float[] tip = drawWrapped(c, wp, p, alpha, ac, cfg.fx);
+                tipX = sc[0] + tip[0] * size * squash;
+                tipY = sc[1] + tip[1] * size;
                 lineX = sc[0];
                 lineY = sc[1];
                 tipValid = vv > 0.3f;
             } else {
-                outlined(c, text, 0, 0, 0xFFFFFF, alpha);
+                drawPlainWrapped(c, text, alpha);
             }
             c.getMatrices().popMatrix();
         }
@@ -818,25 +832,22 @@ public class HudRenderer {
         StringBuilder rest = new StringBuilder();
         if (wp.idx >= from && wp.idx < to) {
             String cur = wp.words[wp.idx];
-            int shown = Math.min(cur.length(), (int) Math.ceil(wp.frac * cur.length()));
-            float lettersTyped = wp.frac * cur.length();
-            for (int ci = 0; ci < shown; ci++) {
+            long wage = Math.max(0, p - wp.starts[wp.idx]);
+            float wpop = (1f + 0.35f * Math.max(0f, 1f - wage / 250f) + (fx ? 0.1f * pulse : 0f)) * 1.15f;
+            for (int ci = 0; ci < cur.length(); ci++) {
                 Text glyph = Text.literal(String.valueOf(cur.charAt(ci))).formatted(Formatting.BOLD);
                 int gw = tr.getWidth(glyph);
-                float newest = lettersTyped - ci;
-                float pop = (fx ? 1f + 0.8f * Math.max(0f, 1f - newest / 2f) + 0.12f * pulse : 1f) * 1.15f;
-                float dy = fx ? (float) Math.sin(t * 10 + ci * 0.8) * 1.2f : 0f;
+                float dy = fx ? (float) Math.sin(t * 6 + ci * 0.8) * 0.8f : 0f;
                 int col = rb ? rainbow(gi + ci, t) : LETTER_YELLOW;
                 c.getMatrices().pushMatrix();
                 c.getMatrices().translate(cx + gw / 2f, 4.5f + dy);
-                c.getMatrices().scale(pop, pop);
+                c.getMatrices().scale(wpop, wpop);
                 c.getMatrices().translate(-gw / 2f, -4.5f);
                 outlined(c, glyph, 0, 0, col, alpha);
                 c.getMatrices().popMatrix();
                 cx += gw + YSPACE;
             }
             tip = cx;
-            rest.append(cur.substring(shown)).append(' ');
             for (int k = wp.idx + 1; k < to; k++) rest.append(wp.words[k]).append(' ');
         } else if (wp.idx < from) {
             for (int k = from; k < to; k++) rest.append(wp.words[k]).append(' ');
@@ -1002,8 +1013,8 @@ public class HudRenderer {
     private WordPos wordPos(LyricsService.Line line, long pos, long nextStart) {
         String[] words = line.text().trim().split("\\s+");
         long end = nextStart > line.startMs() ? nextStart : line.startMs() + 4000;
-        long speak = Math.max(900, line.text().length() * 85L);
-        long window = Math.max(500, Math.min((long) ((end - line.startMs()) * 0.9), speak));
+        long speak = Math.max(1200, line.text().length() * 115L);
+        long window = Math.max(500, Math.min((long) ((end - line.startMs()) * 0.92), speak));
         float p = Math.max(0f, Math.min(1f, (pos - line.startMs()) / (float) window));
         int total = 0;
         for (String w : words) total += w.length() + 1;
@@ -1070,13 +1081,24 @@ public class HudRenderer {
 
     private void drawArt(DrawContext c, int x, int y, int size) {
         Identifier id = art.id();
-        if (id == null) {
-            rrect(c, x, y, size, size, 2, 0xFF2A2A2A);
-            drawSpriteScaled(c, NOTE, x + size / 2, y + size / 2, Math.max(1, size / 12), 0xFFCCCCCC);
+        int[] m = art.mosaic();
+        if (id != null && ("texture".equalsIgnoreCase(cfg.coverMode) || m == null)) {
+            c.drawTexture(RenderPipelines.GUI_TEXTURED, id, x, y, 0f, 0f, size, size,
+                    art.width(), art.height(), art.width(), art.height());
             return;
         }
-        c.drawTexture(RenderPipelines.GUI_TEXTURED, id, x, y, 0f, 0f, size, size,
-                art.width(), art.height(), art.width(), art.height());
+        if (m != null) {
+            int n = AlbumArt.GRID;
+            for (int j = 0; j < n; j++) {
+                int y0 = y + (j * size) / n, y1 = y + ((j + 1) * size) / n;
+                for (int i = 0; i < n; i++) {
+                    c.fill(x + (i * size) / n, y0, x + ((i + 1) * size) / n, y1, m[j * n + i]);
+                }
+            }
+            return;
+        }
+        rrect(c, x, y, size, size, 2, 0xFF2A2A2A);
+        drawSpriteScaled(c, NOTE, x + size / 2, y + size / 2, Math.max(1, size / 12), 0xFFCCCCCC);
     }
 
     private void bar(DrawContext c, int x, int y, int w, int h, long pos, long dur, int color) {

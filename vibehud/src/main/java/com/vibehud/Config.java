@@ -14,7 +14,9 @@ public class Config {
     public boolean orbit = true; // lyrics hang in the world around you (first + third person)
     public boolean rainbow = false; // rainbow-coloured lyric letters
     public boolean fx = true;    // particles, glow, pulse
-    public String layout = "scatter"; // scatter | ring (world), see /vibe layout
+    public String layout = "orbit"; // orbit | scatter (world), flat via /vibe layout
+    public int layoutVersion = 0;
+    public String coverMode = "mosaic"; // mosaic (always works) | texture (sharper)
     public String cardStyle = "big";  // big | mini
     public int lyricsOffsetMs = 0;
     // HUD positions: pixel offsets (GUI scale) from the default spot
@@ -30,11 +32,19 @@ public class Config {
         try {
             if (Files.exists(file())) {
                 Config c = GSON.fromJson(Files.readString(file()), Config.class);
-                if (c != null) return c;
+                if (c != null) {
+                    if (c.layoutVersion < 2) {
+                        c.layout = "orbit";
+                        c.layoutVersion = 2;
+                        c.save();
+                    }
+                    return c;
+                }
             }
         } catch (Exception ignored) {
         }
         Config c = new Config();
+        c.layoutVersion = 2;
         c.save();
         return c;
     }

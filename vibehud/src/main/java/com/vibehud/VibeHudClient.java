@@ -127,7 +127,7 @@ public class VibeHudClient implements ClientModInitializer {
                             s.sendFeedback(Text.literal("/vibe now - show what it currently detects"));
                             s.sendFeedback(Text.literal("/vibe move - drag the HUD parts, /vibe resetpos"));
                             s.sendFeedback(Text.literal("/vibe card | pill | lyrics | fx | rainbow - toggle parts"));
-                            s.sendFeedback(Text.literal("/vibe layout scatter|ring|flat, /vibe cardstyle big|mini"));
+                            s.sendFeedback(Text.literal("/vibe layout orbit|scatter|flat, /vibe cardstyle big|mini"));
                             s.sendFeedback(Text.literal("/vibe offset <ms> - shift lyric timing"));
                             s.sendFeedback(Text.literal("Click the card buttons while chat/inventory is open, or use keys: \\ ] ["));
                             return 1;
@@ -138,7 +138,7 @@ public class VibeHudClient implements ClientModInitializer {
                                     ? "Nothing detected. Play something in Spotify / your browser."
                                     : "Detected: " + t.artist() + " - " + t.title()
                                     + (media.isPlaying() ? " (playing)" : " (paused)")));
-                            ctx.getSource().sendFeedback(Text.literal("Cover art: " + media.artStatus + " / " + art.status));
+                            ctx.getSource().sendFeedback(Text.literal("Cover art: " + media.artStatus + " / " + art.status + " / mode " + cfg.coverMode + (art.mosaic() != null ? " / cover decoded" : " / no cover yet")));
                             ctx.getSource().sendFeedback(Text.literal("Lyrics: " + lyrics.status));
                             return 1;
                         }))
@@ -172,13 +172,14 @@ public class VibeHudClient implements ClientModInitializer {
                         }))
                         .then(literal("layout").then(argument("name", StringArgumentType.word()).executes(ctx -> {
                             String n = StringArgumentType.getString(ctx, "name").toLowerCase();
-                            if (n.equals("scatter") || n.equals("ring") || n.equals("flat")) {
+                            if (n.equals("ring")) n = "orbit";
+                            if (n.equals("scatter") || n.equals("orbit") || n.equals("flat")) {
                                 cfg.orbit = !n.equals("flat");
                                 if (!n.equals("flat")) cfg.layout = n;
                                 cfg.save();
                                 ctx.getSource().sendFeedback(Text.literal("Lyrics layout: " + n));
                             } else {
-                                ctx.getSource().sendFeedback(Text.literal("Use: /vibe layout scatter | ring | flat").formatted(Formatting.RED));
+                                ctx.getSource().sendFeedback(Text.literal("Use: /vibe layout orbit | scatter | flat").formatted(Formatting.RED));
                             }
                             return 1;
                         })))
@@ -192,6 +193,17 @@ public class VibeHudClient implements ClientModInitializer {
                                 ctx.getSource().sendFeedback(Text.literal("Card style: " + n + (n.equals("mini") ? " (bottom-right)" : " (top-right)")));
                             } else {
                                 ctx.getSource().sendFeedback(Text.literal("Use: /vibe cardstyle big | mini").formatted(Formatting.RED));
+                            }
+                            return 1;
+                        })))
+                        .then(literal("cover").then(argument("mode", StringArgumentType.word()).executes(ctx -> {
+                            String n = StringArgumentType.getString(ctx, "mode").toLowerCase();
+                            if (n.equals("mosaic") || n.equals("texture")) {
+                                cfg.coverMode = n;
+                                cfg.save();
+                                ctx.getSource().sendFeedback(Text.literal("Cover drawing: " + n));
+                            } else {
+                                ctx.getSource().sendFeedback(Text.literal("Use: /vibe cover mosaic | texture").formatted(Formatting.RED));
                             }
                             return 1;
                         })))

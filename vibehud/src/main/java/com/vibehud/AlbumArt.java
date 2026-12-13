@@ -28,6 +28,13 @@ public class AlbumArt {
     private int counter = 0;
     public volatile String status = "none";
     private volatile int accent = 0xFFC832;
+    public static final int GRID = 24;
+    private volatile int[] mosaic;
+
+    /** Cover as a GRID x GRID block of ARGB colours (drawn with plain fills, works even if textures misbehave). */
+    public int[] mosaic() {
+        return mosaic;
+    }
 
     public int accent() {
         return accent;
@@ -94,6 +101,7 @@ public class AlbumArt {
 
     public void clear() {
         accent = 0xFFC832;
+        mosaic = null;
         replace(null, 64, 64);
     }
 
@@ -106,6 +114,16 @@ public class AlbumArt {
             }
             int side = Math.min(src.getWidth(), src.getHeight());
             BufferedImage sq = src.getSubimage((src.getWidth() - side) / 2, (src.getHeight() - side) / 2, side, side);
+            // tiny block version of the cover, always available
+            BufferedImage tiny = new BufferedImage(GRID, GRID, BufferedImage.TYPE_INT_ARGB);
+            var tg = tiny.createGraphics();
+            tg.drawImage(sq.getScaledInstance(GRID, GRID, java.awt.Image.SCALE_AREA_AVERAGING), 0, 0, null);
+            tg.dispose();
+            int[] m = new int[GRID * GRID];
+            for (int j = 0; j < GRID; j++)
+                for (int i = 0; i < GRID; i++)
+                    m[j * GRID + i] = tiny.getRGB(i, j) | 0xFF000000;
+            mosaic = m;
             int out = Math.min(128, side);
             BufferedImage scaled = new BufferedImage(out, out, BufferedImage.TYPE_INT_ARGB);
             var g = scaled.createGraphics();
@@ -118,7 +136,7 @@ public class AlbumArt {
                 for (int x = 0; x < out; x++)
                     img.setColorArgb(x, y, scaled.getRGB(x, y) | 0xFF000000);
             replace(img, out, out);
-            status = "loaded " + out + "px";
+            status = "loaded " + out + "px (cover ready)";
         } catch (Exception e) {
             status = "decode failed: " + e;
         }
@@ -129,13 +147,18 @@ public class AlbumArt {
         mc.execute(() -> {
             Identifier old = id;
             if (img != null) {
-                Identifier nid = Identifier.of("vibehud", "art/" + (counter++));
-                NativeImageBackedTexture tex = new NativeImageBackedTexture(() -> "vibehud_art", img);
-                mc.getTextureManager().registerTexture(nid, tex);
-                tex.upload();
-                id = nid;
-                w = iw;
-                h = ih;
+                try {
+                    Identifier nid = Identifier.of("vibehud", "art/" + (counter++));
+                    NativeImageBackedTexture tex = new NativeImageBackedTexture(() -> "vibehud_art", img);
+                    mc.getTextureManager().registerTexture(nid, tex);
+                    tex.upload();
+                    id = nid;
+                    w = iw;
+                    h = ih;
+                } catch (Throwable e) {
+                    id = null;
+                    status = "texture failed, using block cover: " + e;
+                }
             } else {
                 id = null;
             }
